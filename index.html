@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>n8n 24/7 Free (No Card) ? Practical Guide</title>
+  <meta name="description" content="Run n8n 24/7 without a credit card using your own hardware + Docker + Cloudflare Tunnel. Production-ready steps." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="container">
+    <h1>n8n 24/7 Free ? No Credit Card</h1>
+    <p class="subtitle">Reliable, always-on self-host using your own device + Docker + Cloudflare Tunnel.</p>
+  </header>
+
+  <main class="container">
+    <section class="card warning">
+      <h2>Reality Check</h2>
+      <p>
+        There is no reputable cloud host that provides <strong>unlimited 24/7 compute</strong> for n8n with <strong>no credit card</strong>.
+        The only viable 100% free way is to <strong>run on hardware you control</strong> (Raspberry Pi, old laptop, home server) and expose it safely using
+        <strong>Cloudflare Tunnel</strong> (free, no card).
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>What You Get</h2>
+      <ul class="feature-list">
+        <li><strong>24/7 uptime</strong>: as long as your device stays on</li>
+        <li><strong>No cloud bills</strong>: zero hosting cost</li>
+        <li><strong>No credit card</strong>: Cloudflare account is free</li>
+        <li><strong>HTTPS public URL</strong>: via Cloudflare Tunnel</li>
+        <li><strong>Durable storage</strong>: Postgres volume on disk</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>Requirements</h2>
+      <ul>
+        <li>Linux machine (Debian/Ubuntu/Raspberry Pi OS recommended) or any always-on PC</li>
+        <li>Public internet not required (Tunnel works behind NAT)</li>
+        <li>Basic terminal access</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>Step 1 ? Install Docker</h2>
+      <p>Run these commands on your device:</p>
+      <pre><code class="bash">sudo apt update && sudo apt install -y ca-certificates curl gnupg
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/$(. /etc/os-release; echo "$ID")/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+echo \&lt;\&lt; 'EOF' | sudo tee /etc/apt/sources.list.d/docker.list
+# Use your codename if needed (e.g., bookworm/jammy/bullseye)
+deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
+  https://download.docker.com/linux/$(. /etc/os-release; echo "$ID") \
+  $(. /etc/os-release; echo "$VERSION_CODENAME") stable
+EOF
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker $USER
+# log out and back in or run: newgrp docker</code></pre>
+    </section>
+
+    <section class="card">
+      <h2>Step 2 ? Create docker-compose.yml</h2>
+      <p>Place this file in a new directory, for example <code>~/n8n</code>:</p>
+      <pre><code class="yaml">version: "3.8"
+
+services:
+  postgres:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: n8n
+      POSTGRES_PASSWORD: n8n
+      POSTGRES_DB: n8n
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678" # bind to localhost only (tunnel will expose)
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=n8n
+      - DB_POSTGRESDB_PASSWORD=n8n
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=UTC
+      # Optional: basic auth for extra protection
+      # - N8N_BASIC_AUTH_ACTIVE=true
+      # - N8N_BASIC_AUTH_USER=admin
+      # - N8N_BASIC_AUTH_PASSWORD=change-me
+    depends_on:
+      - postgres
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  postgres_data:
+  n8n_data:
+</code></pre>
+      <p>Start it:</p>
+      <pre><code class="bash">cd ~/n8n
+docker compose up -d
+# Wait ~30-60s, n8n starts on http://127.0.0.1:5678</code></pre>
+    </section>
+
+    <section class="card">
+      <h2>Step 3 ? Create a free Cloudflare Tunnel (no card)</h2>
+      <ol>
+        <li>Create a free Cloudflare account at <a href="https://dash.cloudflare.com" target="_blank" rel="noreferrer">dash.cloudflare.com</a>.</li>
+        <li>Option A (with your domain): Add your domain (free), or use a subdomain.</li>
+        <li>Option B (no domain): Use a free <code>&lt;random&gt;.trycloudflare.com</code> tunnel URL.</li>
+      </ol>
+      <p>Install the tunnel client:</p>
+      <pre><code class="bash">curl -fsSL https://pkg.cloudflare.com/install.sh | sudo bash
+sudo apt update && sudo apt install -y cloudflared</code></pre>
+      <p>Login and create a named tunnel (domain owners):</p>
+      <pre><code class="bash">cloudflared tunnel login
+cloudflared tunnel create n8n-tunnel
+# prints tunnel UUID</code></pre>
+      <p>Create a config file at <code>~/.cloudflared/config.yml</code>:</p>
+      <pre><code class="yaml">tunnel: n8n-tunnel
+credentials-file: /home/USER/.cloudflared/&lt;TUNNEL-UUID&gt;.json
+
+ingress:
+  - hostname: n8n.yourdomain.com
+    service: http://localhost:5678
+  - service: http_status:404
+</code></pre>
+      <p>Route the hostname and run the tunnel as a service:</p>
+      <pre><code class="bash"># For domain owners
+cloudflared tunnel route dns n8n-tunnel n8n.yourdomain.com
+sudo cloudflared service install
+sudo systemctl enable cloudflared && sudo systemctl start cloudflared
+
+# No domain? Quick temporary URL:
+# cloudflared tunnel --url http://localhost:5678</code></pre>
+      <p>Your n8n is now available over HTTPS at your hostname or a temporary <code>trycloudflare.com</code> URL.</p>
+    </section>
+
+    <section class="card">
+      <h2>Optional ? Protect n8n with Access or Basic Auth</h2>
+      <ul>
+        <li><strong>Cloudflare Access</strong>: Free tier can require login/OAuth before reaching n8n.</li>
+        <li><strong>n8n Basic Auth</strong>: Uncomment the env vars in <code>docker-compose.yml</code>.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>Maintenance</h2>
+      <pre><code class="bash"># Update images
+cd ~/n8n
+docker compose pull && docker compose up -d
+
+# View logs
+docker compose logs -f --tail 100 n8n
+
+# Backup data (volumes live on disk)
+# e.g., tar the n8n_data volume directory under /var/lib/docker/volumes</code></pre>
+    </section>
+
+    <section class="card info">
+      <h2>Alternatives (limitations apply)</h2>
+      <ul>
+        <li><strong>Render Free</strong>: sleeps on idle; not 24/7.</li>
+        <li><strong>Replit/Glitch</strong>: sleeps or limited; not 24/7.</li>
+        <li><strong>Oracle/Fly/Koyeb/Railway</strong>: can be 24/7 but typically require a card.</li>
+      </ul>
+    </section>
+
+    <footer class="footer">
+      <div class="container">
+        <p>Built for practicality. No card. 24/7 via your own device.</p>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
